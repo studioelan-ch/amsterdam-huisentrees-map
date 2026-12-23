@@ -35,11 +35,16 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:var(--pape
 .type-filter-row button[aria-pressed="true"] {background:#111;color:#fff;border-color:#111;}
 .type-filter-row button:focus-visible {outline:2px solid #111;outline-offset:2px;}
 .sr-only {position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
-.book-legend {display:none;position:absolute;z-index:3;bottom:86px;left:24px;background:rgba(255,255,255,.97);border:1px solid #dedede;padding:9px 12px;gap:10px;align-items:center;font-size:11px;color:#555;}
+.book-legend {display:none;position:absolute;z-index:3;bottom:86px;left:24px;appearance:none;border-radius:0;background:rgba(255,255,255,.97);border:1px solid #dedede;padding:9px 12px;gap:10px;align-items:center;font:11px Arial,Helvetica,sans-serif;color:#555;cursor:pointer;white-space:nowrap;}
 .book-legend.visible {display:flex;}
+.book-legend:hover:not([aria-pressed="true"]) {background:#f5f5f5;border-color:#c7c7c7;}
+.book-legend[aria-pressed="true"] {background:#111;color:#fff;border-color:#111;}
+.book-legend:focus-visible {outline:2px solid #111;outline-offset:2px;}
 .book-legend-symbol {position:relative;display:inline-block;flex:0 0 22px;height:22px;}
 .book-legend-symbol::before {content:"";position:absolute;left:8px;top:8px;background:#111;border-radius:50%;width:6px;height:6px;}
 .book-legend-symbol::after {content:"";position:absolute;left:3px;top:3px;border:1px solid #111;border-radius:50%;width:16px;height:16px;}
+.book-legend[aria-pressed="true"] .book-legend-symbol::before {background:#fff;}
+.book-legend[aria-pressed="true"] .book-legend-symbol::after {border-color:#fff;}
 .maplibregl-canvas {cursor:grab;}
 .maplibregl-canvas:active {cursor:grabbing;}
 #reset {position:absolute;z-index:3;bottom:32px;left:24px;appearance:none;border:1px solid #d7d7d7;background:rgba(255,255,255,.96);width:38px;height:38px;display:grid;place-items:center;cursor:pointer;}
@@ -120,7 +125,7 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:var(--pape
   </div>
   <div id="type-filter-announcement" role="status" aria-live="polite" class="sr-only"></div>
 </div>
-<div id="book-legend" class="book-legend"><span class="book-legend-symbol" aria-hidden="true"></span>Selected for the book</div>
+<button type="button" id="book-legend" class="book-legend" aria-pressed="false"><span class="book-legend-symbol" aria-hidden="true"></span>Selected for the book</button>
 <div id="loading" aria-live="polite">Loading map…</div>
 <div id="error" role="alert"><div><strong>The map could not be loaded.</strong>Check your internet connection and map service access.</div></div>
 <button type="button" id="reset" title="Reset map view" aria-label="Reset map view">
@@ -131,7 +136,11 @@ html,body {margin:0;width:100%;height:100%;overflow:hidden;background:var(--pape
 import * as maplibregl from 'https://unpkg.com/maplibre-gl@6.14.0/dist/maplibre-gl.mjs';
 const geojson=JSON.parse(document.getElementById('entry-data').textContent);
 const typeOptions=['A1','A3','A4','B1','B2','B3','B4','C1','C3','C4'];
-let activeType='all';
+let activeType='all',bookOnly=false;
+const bookLegend=document.getElementById('book-legend');
+function matchesFilters(f){
+ return (activeType==='all'||f.properties.type===activeType)&&(!bookOnly||f.properties.book_selection===true);
+}
 const mapStyle={
  version:8,name:'studio elan – Black and White',
  sources:{'openfreemap':{type:'vector',url:'https://tiles.openfreemap.org/planet',attribution:'<a href="https://openfreemap.org/">OpenFreeMap</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}},
@@ -217,7 +226,8 @@ if(map){
    const original=byId.get(id);
    if(!original)return;
    const key=original.geometry.coordinates.join(',');
-   const group=(byCoord.get(key)||[original]).filter(f=>activeType==='all'||f.properties.type===activeType);
+   const group=(byCoord.get(key)||[original]).filter(matchesFilters);
+   if(!group.length)return;
    groupIndex=(activeGroup.length&&activeGroup[0].geometry.coordinates.join(',')===key)?(groupIndex+1)%group.length:0;
    activeGroup=group;
    selectFeature(group[groupIndex]);
@@ -229,30 +239,42 @@ if(map){
 function applyTypeFilter(next){
  if(next!=='all'&&!typeOptions.includes(next))return;
  activeType=next;
+ applyFilters();
+}
+function applyFilters(){
  for(const btn of document.querySelectorAll('#type-filter [data-type]')){
-   btn.setAttribute('aria-pressed',String(btn.dataset.type===next));
+   btn.setAttribute('aria-pressed',String(btn.dataset.type===activeType));
  }
- const visible=geojson.features.filter(f=>next==='all'||f.properties.type===next).length;
- document.getElementById('type-filter-announcement').textContent=`${next==='all'?'All typologies':next}: ${visible} entrances visible`;
+ bookLegend.setAttribute('aria-pressed',String(bookOnly));
+ const visible=geojson.features.filter(matchesFilters).length;
+ document.getElementById('type-filter-announcement').textContent=`${activeType==='all'?'All typologies':activeType}${bookOnly?' – selected for the book':''}: ${visible} entrances visible`;
  if(!loaded||!map)return;
- const typeFilter=next==='all'?null:['==',['get','type'],next];
- for(const layer of ['marker-halo','markers','marker-hitareas'])map.setFilter(layer,typeFilter);
+ const typeFilter=activeType==='all'?null:['==',['get','type'],activeType];
  const bookCondition=['==',['get','book_selection'],true];
- map.setFilter('book-selection-ring',typeFilter?['all',bookCondition,typeFilter]:bookCondition);
- // A popup must not remain visible for an entrance excluded by the current filter.
+ const ringFilter=typeFilter?['all',bookCondition,typeFilter]:bookCondition;
+ const markerFilter=bookOnly?ringFilter:typeFilter;
+ for(const layer of ['marker-halo','markers','marker-hitareas'])map.setFilter(layer,markerFilter);
+ map.setFilter('book-selection-ring',ringFilter);
+ // Close cards excluded by either filter, including groups whose membership changes.
  if(currentId!==null){
    const current=byId.get(currentId);
-   if(current&&next!=='all'&&current.properties.type!==next)closePopup();
+   if(current){
+     const key=current.geometry.coordinates.join(',');
+     const group=(byCoord.get(key)||[current]).filter(matchesFilters);
+     if(!matchesFilters(current)||group.length!==activeGroup.length||group.some((f,i)=>f!==activeGroup[i]))closePopup();
+   }
  }
  if(hoverId!==null&&hoverId!==undefined){
    map.setFeatureState({source:'entrances',id:hoverId},{hover:false});hoverId=null;
+   map.getCanvas().style.cursor='grab';
  }
 }
 for(const btn of document.querySelectorAll('#type-filter [data-type]')){
  btn.addEventListener('click',()=>applyTypeFilter(btn.dataset.type));
 }
 if(geojson.features.some(f=>f.properties.book_selection===true)){
- document.getElementById('book-legend').classList.add('visible');
+ bookLegend.classList.add('visible');
+ bookLegend.addEventListener('click',()=>{bookOnly=!bookOnly;applyFilters();});
 }
 function fitAll(animated){
  if(!map)return;
